@@ -720,16 +720,24 @@ elif [[ "$JB_MODE" == roothide ]]; then
         die "bootstrap outputs failed verification; retry script was restored"
     fi
     sh_dev "$RPATH; rm -f '$JBROOT/prep_bootstrap.sh.liter8-backup'"
-    # Align with vphone-cli ensureRootHideBase: replace dangling dev -> /rootfs/dev,
-    # ensure rootfs -> /, enforce pwd.db/spwd.db modes and verify id root, and
-    # generate missing OpenSSH host keys if /etc/ssh exists.
+    # roothideinit virtualizes /rootfs/<path> <-> real <path> and /<path> <->
+    # <jbroot>/<path> for RootHide tools like ln and readlink. Creating the link
+    # with `ln -s /dev` writes a self-loop (<jbroot>/dev -> <jbroot>/dev) on
+    # disk, while `ln -s /rootfs/dev` writes the real target /dev. Repair a
+    # self-loop, create /dev or /rootfs with /rootfs prefixes if missing, verify
+    # /dev/null is usable from the bootstrap shell, enforce pwd.db/spwd.db modes
+    # and verify id root, and generate missing OpenSSH host keys if /etc/ssh exists.
     sh_dev "$RPATH
-        if [ -L '$JBROOT/dev' ] && [ \"\$(readlink '$JBROOT/dev')\" = '/rootfs/dev' ]; then
-            rm -f '$JBROOT/dev' && ln -s /dev '$JBROOT/dev'
+        if [ -L '$JBROOT/dev' ]; then
+            dev_target=\$(readlink '$JBROOT/dev' 2>/dev/null || true)
+            if [ \"\$dev_target\" = '/dev' ] || [ \"\$dev_target\" = '$JBROOT/dev' ]; then
+                rm -f '$JBROOT/dev' && ln -s /rootfs/dev '$JBROOT/dev'
+            fi
         elif [ ! -e '$JBROOT/dev' ] && [ ! -L '$JBROOT/dev' ]; then
-            ln -s /dev '$JBROOT/dev'
+            ln -s /rootfs/dev '$JBROOT/dev'
         fi
-        [ -e '$JBROOT/rootfs' ] || [ -L '$JBROOT/rootfs' ] || ln -s / '$JBROOT/rootfs'
+        [ -e '$JBROOT/rootfs' ] || [ -L '$JBROOT/rootfs' ] || ln -s /rootfs '$JBROOT/rootfs'
+        '$JBROOT/bin/sh' -c '[ -c /dev/null ]'
         [ ! -f '$JBROOT/etc/pwd.db' ] || { chown 0:0 '$JBROOT/etc/pwd.db' && chmod 0644 '$JBROOT/etc/pwd.db'; }
         [ ! -f '$JBROOT/etc/spwd.db' ] || { chown 0:0 '$JBROOT/etc/spwd.db' && chmod 0600 '$JBROOT/etc/spwd.db'; }
         [ ! -x '$JBROOT/usr/bin/id' ] || '$JBROOT/usr/bin/id' root >/dev/null
