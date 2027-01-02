@@ -1895,6 +1895,47 @@ class ContextTests(unittest.TestCase):
         for relative in generated:
             self.assertEqual((runtime / relative).read_bytes(), b"current runtime build")
 
+    def test_device_runtime_preserves_dangling_jbroot_symlinks_idempotently(self):
+        """prepare_runtime keeps sealed .jbroot symlinks across reruns and skips .work."""
+        device = self.resources / "device"
+        payloads = self.resources / "payloads"
+        tools = self.resources / "tools"
+        for directory in (device, payloads, tools):
+            directory.mkdir()
+        bootstrap = device / "bootstrap_1900.tar.zst"
+        ssh = payloads / "ssh.tar.gz"
+        oslog = payloads / "oslog"
+        for artifact in (bootstrap, ssh, oslog):
+            artifact.write_bytes(b"fixture")
+        (tools / "sshpass").write_bytes(b"fixture")
+
+        app = device / "payload-roothide/irisin.app"
+        app.mkdir(parents=True)
+        (app / ".jbroot").symlink_to("../../.jbroot")
+        scratch = device / ".work/irisin"
+        scratch.mkdir(parents=True)
+        (scratch / ".jbroot").symlink_to("../missing")
+
+        context = self.make_context()
+        with (
+            patch("device_provision.BOOTSTRAP_SHA256", sha256_file(bootstrap)),
+            patch("device_provision.SSHRD_PAYLOAD_SHA256", sha256_file(ssh)),
+            patch("device_provision.OSLOG_SHA256", sha256_file(oslog)),
+        ):
+            runtime = prepare_runtime(context, jb_mode="roothide")
+            staged_link = runtime / "payload-roothide/irisin.app/.jbroot"
+            self.assertTrue(staged_link.is_symlink())
+            self.assertEqual(os.readlink(staged_link), "../../.jbroot")
+            self.assertFalse((runtime / ".work").exists())
+
+            # Replace with a stale target, then rerun to verify idempotent replacement.
+            staged_link.unlink()
+            staged_link.symlink_to("../stale")
+            self.assertEqual(prepare_runtime(context, jb_mode="roothide"), runtime)
+            self.assertTrue(staged_link.is_symlink())
+            self.assertEqual(os.readlink(staged_link), "../../.jbroot")
+            self.assertFalse((runtime / ".work").exists())
+
     def test_command_runner_passes_curated_environment(self):
         result = run(
             ["/usr/bin/env"],

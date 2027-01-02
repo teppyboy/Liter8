@@ -132,13 +132,42 @@ def prepare_runtime(context: Context, *, jb_mode: str | None = None) -> Path:
             ignored.add(".work")
         return ignored
 
-    shutil.copytree(
-        source,
-        workflow,
-        dirs_exist_ok=True,
-        ignore_dangling_symlinks=True,
-        ignore=ignore_generated,
-    )
+    def copy_tree_with_symlinks(src_dir: Path, dst_dir: Path) -> None:
+        """Copy src_dir into dst_dir, preserving relative/dangling symlinks idempotently.
+
+        shutil.copytree(..., ignore_dangling_symlinks=True) drops RootHide
+        bundle .jbroot symlinks that are intentionally dangling on the macOS host
+        (breaking codesign sealed-resource verification for irisin.app), while
+        symlinks=True with dirs_exist_ok=True raises FileExistsError when a
+        symlink already exists on rerun.
+        """
+        dst_dir.mkdir(parents=True, exist_ok=True)
+        entries = list(src_dir.iterdir())
+        ignored = ignore_generated(str(src_dir), [entry.name for entry in entries])
+        for entry in entries:
+            if entry.name in ignored:
+                continue
+            target = dst_dir / entry.name
+            if entry.is_symlink():
+                link_target = os.readlink(entry)
+                if target.is_symlink() or target.is_file():
+                    target.unlink()
+                elif target.is_dir():
+                    shutil.rmtree(target)
+                target.symlink_to(link_target)
+            elif entry.is_dir():
+                if target.is_symlink() or target.is_file():
+                    target.unlink()
+                copy_tree_with_symlinks(entry, target)
+            else:
+                if target.is_symlink():
+                    target.unlink()
+                elif target.is_dir():
+                    shutil.rmtree(target)
+                shutil.copy2(entry, target)
+        shutil.copystat(src_dir, dst_dir)
+
+    copy_tree_with_symlinks(source, workflow)
     if mode == "roothide":
         _verify_roothide_bootstrap_if_present(
             workflow / "bootstrap_roothide_1900.tar.zst",
