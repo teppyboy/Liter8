@@ -194,6 +194,19 @@ bootstrap_irisind_if_present() {
     " < /dev/null 2>/dev/null || return 1
 }
 
+# Procursus uicache -p/-a relies on -[LSApplicationWorkspace
+# registerApplicationDictionary:], which iOS 27 (24B156) rejects while uicache
+# still exits 0. When Irisin's helper is installed, invoke its rebuildIconCache
+# job so newly overlaid bootstrap apps (e.g. RootHide.app, Sileo.app,
+# irisin.app) actually register with LaunchServices.
+rebuild_irisin_icon_cache_if_present() {
+    sh_dev "$RPATH
+        H='$JBROOT/usr/libexec/irisin-install'
+        [ -x \"\$H\" ] && [ ! -L \"\$H\" ] || exit 0
+        printf '{\"rebuildIconCache\":{}}\n' | DISABLE_TWEAKS=1 \"\$H\" >/dev/null
+    " < /dev/null 2>/dev/null || return 1
+}
+
 source "${0:A:h}/common/jbroot.sh"
 
 sh_dev() { "$SSHPASS" -p "$PW" ssh "${SSHOPT[@]}" "$DEV" "$@" }
@@ -1880,6 +1893,8 @@ post-invoke=$JBROOT/usr/libexec/liter8/roothide-fixlinks
                 rh_overlay_optional_app "$rh_bundle" "$rh_bin"
                 sh_dev "$RPATH; mkdir -p '$JBROOT/var/mobile/Library/RootHide' && chown 501:501 '$JBROOT/var/mobile/Library/RootHide' && chmod 0755 '$JBROOT/var/mobile/Library/RootHide'" < /dev/null >/dev/null 2>&1 || true
                 sh_dev "$RPATH; '$JBROOT/usr/bin/uicache' -p '$JBROOT/Applications/$rh_bundle'" < /dev/null >/dev/null 2>&1 || true
+                rebuild_irisin_icon_cache_if_present \
+                    || skip "WARNING: irisin-install rebuildIconCache failed for $rh_bundle"
                 ok "$rh_pkg installed, overlaid (flags=0x2, 8 ents), held, and registered"
             fi
         fi
@@ -3157,6 +3172,8 @@ for raw in sys.stdin.read().splitlines():
             '$JBROOT/usr/bin/uicache' -a &&
             touch '$REGISTRATION_MARKER' && chmod 0644 '$REGISTRATION_MARKER'" \
             || die "System application registration failed"
+        rebuild_irisin_icon_cache_if_present \
+            || skip "WARNING: irisin-install rebuildIconCache failed after uicache -a"
         ok "System applications registered; completion marker written"
     fi
 
@@ -3172,6 +3189,8 @@ for raw in sys.stdin.read().splitlines():
                 '$JBROOT/usr/bin/uicache' -p '$JBROOT/Applications/Sileo.app' &&
                 touch '$SILEO_REG_MARKER' && chmod 0644 '$SILEO_REG_MARKER'" \
                 || die "Sileo.app registration via uicache -p failed"
+            rebuild_irisin_icon_cache_if_present \
+                || skip "WARNING: irisin-install rebuildIconCache failed for Sileo.app"
             ok "Sileo.app registered via uicache -p"
         fi
     fi
@@ -3210,6 +3229,8 @@ if want_irisin; then
             '$JBROOT/usr/bin/uicache' -p '$JBROOT/Applications/$IRISIN_APP' &&
             touch '$IRISIN_REG_MARKER' && chown 0:0 '$IRISIN_REG_MARKER' && chmod 0644 '$IRISIN_REG_MARKER'" \
             || die "$IRISIN_APP registration via uicache -p failed"
+        rebuild_irisin_icon_cache_if_present \
+            || skip "WARNING: irisin-install rebuildIconCache failed for $IRISIN_APP"
         ok "$IRISIN_APP registered via uicache -p"
     fi
 fi
